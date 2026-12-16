@@ -310,7 +310,7 @@ function recordTeacherAttendance(token, data) {
       payload.status, payload.leaveType, payload.reason
     ]]);
     try {
-      ctAudit_(user, 'TEACHER_ATTENDANCE_SUBMITTED', today + ' | ' + payload.status + ' | ' + (payload.leaveType || '-') + ' | ' + (payload.reason || '-'));
+      ctAudit_(user, 'TEACHER_ATTENDANCE_SUBMITTED', today + ' | ' + payload.status + ' | ' + (payload.leaveType || '-') + ' | ' + (payload.reason || '-'), 'TEACHER', user.staffId, '', payload.status + ' / ' + (payload.leaveType || '-'), payload.reason || 'Teacher attendance submitted');
     } catch (auditError) {
       sheet.deleteRow(row);
       appBumpCacheVersion_('TA');
@@ -476,7 +476,8 @@ function adminCorrectTeacherAttendance(token, teacherId, date, data, reason) {
 
     try {
       ctAudit_(admin, 'TEACHER_ATTENDANCE_CORRECTED',
-        tid + ' | ' + targetDate + ' | ' + oldSummary + ' -> ' + newSummary + ' | Reason: ' + why);
+        tid + ' | ' + targetDate + ' | ' + oldSummary + ' -> ' + newSummary + ' | Reason: ' + why,
+        'TEACHER', tid, oldSummary, newSummary, why);
     } catch (e) {
       sheet.getRange(rowNum, stIdx + 1).setValue(prevRow[stIdx]);
       sheet.getRange(rowNum, ltIdx + 1).setValue(prevRow[ltIdx]);
@@ -554,7 +555,9 @@ function adminSaveTeacherLeavePolicy(token, data) {
     else sheet.appendRow(values);
     ctAudit_(user, 'TEACHER_LEAVE_POLICY_UPDATED', JSON.stringify({
       periodType: period, absenceLimit, shortLimit, counting, warning, action, halfUnits, customStart, customEnd
-    }));
+    }), 'POLICY', 'DEFAULT', '', JSON.stringify({
+      periodType: period, absenceLimit, shortLimit, counting, warning, action, halfUnits, customStart, customEnd
+    }), 'Teacher leave policy updated');
     appCacheRemove_(TA_POLICY_CACHE_KEY_);
     return { success: true, message: 'Teacher leave policy saved.' };
   } finally {

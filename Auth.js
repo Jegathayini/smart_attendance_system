@@ -1,3 +1,4 @@
+
 /**
  * Smart School Attendance Management System
  * Authentication Module (Cached Staff Index + Session GC + Audit Log)
@@ -76,8 +77,10 @@ function authAudit_(actor, action, details, targetUser) {
   const sh = getRequiredSheet('Audit_Log');
   const headers = attHeaders_(sh, []);
   const who = String(actor || 'SYSTEM');
+  const auditId = Utilities.getUuid();
   const record = {
-    Audit_ID: Utilities.getUuid(),
+    Log_ID: auditId,
+    Audit_ID: auditId,
     Timestamp: new Date(),
     Date: attToday_(),
     Action: action,
@@ -85,6 +88,8 @@ function authAudit_(actor, action, details, targetUser) {
     Actor: who,
     Username: targetUser || who,
     Performed_By: who,
+    Target_Type: targetUser ? 'STAFF' : 'SYSTEM',
+    Target_ID: targetUser || '',
     Details: details,
     Reason: details
   };
@@ -106,7 +111,11 @@ function authCleanupExpiredSessions_(props, force) {
         if (!parsed || parsed.expires <= now) props.deleteProperty(k);
       } else if (k.indexOf('AUTH_FAIL_') === 0) {
         const parsed = JSON.parse(all[k]);
-        if (parsed && parsed.until > 0 && parsed.until <= now) props.deleteProperty(k);
+        const until = Number(parsed && parsed.until || 0);
+        const lastAt = Number(parsed && parsed.lastAt || 0);
+        if (!parsed || (until > 0 && until <= now) || (until <= 0 && (!lastAt || now - lastAt > AUTH_BLOCK_MS_))) {
+          props.deleteProperty(k);
+        }
       }
     } catch (e) {
       props.deleteProperty(k);
@@ -166,10 +175,10 @@ function authInitialize(token) {
   const properties = PropertiesService.getScriptProperties();
   if (properties.getProperty('AUTH_PEPPER')) {
     authRequire_(token, 'ADMIN');
+    authSheet_();
   } else {
-    properties.setProperty('AUTH_PEPPER', authRandom_());
+    authEnsureInitialized_();
   }
-  authSheet_();
   return { success: true };
 }
 
@@ -186,7 +195,13 @@ function authLogin(username, password) {
 
     const key = 'AUTH_FAIL_' + authDigest_(user).slice(0, 24);
     const now = Date.now();
-    const attempts = JSON.parse(props.getProperty(key) || '{"count":0,"until":0}');
+    let attempts;
+    try {
+      attempts = JSON.parse(props.getProperty(key) || '{"count":0,"until":0,"lastAt":0}');
+    } catch (e) {
+      attempts = { count: 0, until: 0, lastAt: 0 };
+    }
+    if (!attempts || typeof attempts !== 'object') attempts = { count: 0, until: 0, lastAt: 0 };
     if (attempts.until > now) {
       throw new Error('Too many login attempts. Try again later.');
     }
@@ -206,7 +221,8 @@ function authLogin(username, password) {
     );
 
     if (!valid) {
-      attempts.count = (attempts.count || 0) + 1;
+      attempts.count = (Number(attempts.count) || 0) + 1;
+      attempts.lastAt = now;
       if (attempts.count >= AUTH_MAX_ATTEMPTS_) {
         attempts.count = 0;
         attempts.until = now + AUTH_BLOCK_MS_;
@@ -552,12 +568,133 @@ function authArchiveStaff(token, staffId) {
   }
 }
 
+// ---------- FIRST-RUN SCHOOL & ADMINISTRATOR BOOTSTRAP ----------
+
+function authEnsureInitialized_() {
+  const props = PropertiesService.getScriptProperties();
+  const db = getDatabase();
+  let changed = false;
+  let sheet = db.getSheetByName(AUTH_SHEET_);
+  if (!sheet) {
+    sheet = db.insertSheet(AUTH_SHEET_);
+    changed = true;
+  }
+
+  if (sheet.getLastRow() === 0 || sheet.getLastColumn() === 0) {
+    sheet.getRange(1, 1, 1, AUTH_HEADERS_.length).setValues([AUTH_HEADERS_]);
+    sheet.setFrozenRows(1);
+    changed = true;
+  } else {
+    const existing = sheet.getRange(1, 1, 1, AUTH_HEADERS_.length).getDisplayValues()[0];
+    if (existing.join('|') !== AUTH_HEADERS_.join('|')) {
+      throw new Error('Staff_Access headers do not match the required schema. No existing data was changed.');
+    }
+  }
+
+  if (!props.getProperty('AUTH_PEPPER')) {
+    props.setProperty('AUTH_PEPPER', authRandom_());
+    changed = true;
+  }
+  if (changed) authInvalidateStaffCache_();
+  authSheet_();
+  return sheet;
+}
+
+function authHasAdmin_() {
+  const rows = authSheet_().getDataRange().getValues();
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i];
+    const role = String(r[3] || '').trim().toUpperCase();
+    const active = r[4] === true || String(r[4]).trim().toLowerCase() === 'true';
+    const username = String(r[2] || '').trim();
+    const salt = String(r[5] || '').trim();
+    const hash = String(r[6] || '').trim();
+    if (role === 'ADMIN' && active && username && salt.length >= 16 && /^[a-f0-9]{64}$/i.test(hash)) return true;
+  }
+  return false;
+}
+
+function authGetFirstRunStatus() {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    authEnsureInitialized_();
+    return {
+      initialized: true,
+      needsAdminSetup: !authHasAdmin_(),
+      schoolSettings: typeof getSchoolSettingsInternal_ === 'function' ? getSchoolSettingsInternal_() : null
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function authCreateFirstAdmin(name, username, password, email, schoolName, academicYear, logoDataUrl) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sheet = authEnsureInitialized_();
+    if (authHasAdmin_()) throw new Error('An administrator account already exists. Please sign in.');
+
+    const displayName = String(name || '').trim();
+    if (displayName.length < 2 || displayName.length > 100 || /^[=+\-@]/.test(displayName) || /[\x00-\x1f\x7f]/.test(displayName)) {
+      throw new Error('Administrator name must be 2–100 valid characters.');
+    }
+    const user = authValidateUsername_(username);
+    const pwd = String(password || '');
+    authValidatePassword_(pwd);
+
+    const safeEmail = String(email || '').trim();
+    if (safeEmail && (safeEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(safeEmail))) {
+      throw new Error('Enter a valid email address or leave it empty.');
+    }
+
+    const existing = sheet.getDataRange().getDisplayValues();
+    if (existing.slice(1).some(r => String(r[2] || '').trim().toLowerCase() === user)) {
+      throw new Error('That username already exists. Choose another username.');
+    }
+
+    const settings = saveSchoolSettingsInternal_(schoolName, academicYear, logoDataUrl);
+    const salt = authRandom_();
+    const hash = authPasswordHash_(pwd, salt);
+    const staffId = 'ADMIN-' + Utilities.getUuid().replace(/-/g, '').slice(0, 12).toUpperCase();
+    const now = new Date();
+    const rowNumber = sheet.getLastRow() + 1;
+    sheet.getRange(rowNumber, 1, 1, AUTH_HEADERS_.length).setValues([[
+      staffId, displayName, user, 'ADMIN', true, salt, hash, false, now, now
+    ]]);
+
+    const scriptProps = PropertiesService.getScriptProperties();
+    const previousAdminEmail = scriptProps.getProperty('SCHOOL_ADMIN_EMAIL');
+    if (safeEmail) scriptProps.setProperty('SCHOOL_ADMIN_EMAIL', safeEmail);
+    else scriptProps.deleteProperty('SCHOOL_ADMIN_EMAIL');
+    authInvalidateStaffCache_();
+
+    try {
+      const auditSheet = getDatabase().getSheetByName('Audit_Log');
+      if (auditSheet && auditSheet.getLastColumn() > 0) {
+        authAudit_(user, 'FIRST_ADMIN_CREATED', 'Initial administrator and school profile created.', user);
+      }
+    } catch (e) {
+      sheet.deleteRow(rowNumber);
+      if (previousAdminEmail) scriptProps.setProperty('SCHOOL_ADMIN_EMAIL', previousAdminEmail);
+      else scriptProps.deleteProperty('SCHOOL_ADMIN_EMAIL');
+      authInvalidateStaffCache_();
+      throw new Error('Administrator setup could not be audited. No administrator account was created. ' + e.message);
+    }
+
+    return { success: true, username: user, name: displayName, staffId, schoolSettings: settings };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 // ---------- INTERNAL SETUP / TEST HELPERS (TRAILING _ LOCKED) ----------
 
 function setupInitialAdmin_() {
-  const sheet = authSheet_();
+  const sheet = authEnsureInitialized_();
   const props = PropertiesService.getScriptProperties();
-  if (sheet.getLastRow() > 1) throw new Error('Staff accounts already exist. Setup stopped.');
+  if (authHasAdmin_() || sheet.getLastRow() > 1) throw new Error('Staff accounts already exist. Setup stopped.');
   const password = props.getProperty('INITIAL_ADMIN_PASSWORD');
   authValidatePassword_(password);
   const salt = authRandom_();
@@ -571,9 +708,7 @@ function setupInitialAdmin_() {
 }
 
 function testAuthSetup_() {
-  if (!PropertiesService.getScriptProperties().getProperty('AUTH_PEPPER')) {
-    PropertiesService.getScriptProperties().setProperty('AUTH_PEPPER', authRandom_());
-  }
+  authEnsureInitialized_();
   const salt = authRandom_();
   if (authPasswordHash_('TestPassword123!', salt) !== authPasswordHash_('TestPassword123!', salt)) {
     throw new Error('Password hashing test failed.');

@@ -1,3 +1,4 @@
+
 /** Admin-managed school calendar and academic terms (cached + cache invalidation). */
 const CT_CAL_HEADERS_ = ['Date', 'Day_Type', 'Description', 'Is_School_Day'];
 const CT_TERM_HEADERS_ = ['Academic_Year', 'Term', 'Start_Date', 'End_Date'];
@@ -29,12 +30,22 @@ function ctWrite_(sheet, headers, obj) {
   ]);
 }
 
-function ctAudit_(user, action, details) {
+function ctAudit_(user, action, details, targetType, targetId, oldValue, newValue, reason) {
   const sh = getRequiredSheet('Audit_Log');
   const headers = attHeaders_(sh, []);
   const who = String(user.username || user.name || 'Admin');
+  const auditId = Utilities.getUuid();
+  const actionName = String(action || '').toUpperCase();
+  const targetIdFromDetails = String(details || '').trim().split(/[ |]/)[0].slice(0, 100);
+  const targetTypeFromAction = targetType || (actionName.indexOf('STUDENT_') === 0 ? 'STUDENT'
+    : actionName.indexOf('CLASS_') === 0 ? 'CLASS'
+    : actionName.indexOf('TEACHER_') === 0 ? 'TEACHER'
+    : actionName.indexOf('CALENDAR_') === 0 ? 'CALENDAR'
+    : actionName.indexOf('TERM_') === 0 ? 'ACADEMIC_TERM'
+    : actionName.indexOf('POLICY_') >= 0 ? 'POLICY' : 'SYSTEM');
   const record = {
-    Audit_ID: Utilities.getUuid(),
+    Log_ID: auditId,
+    Audit_ID: auditId,
     Timestamp: new Date(),
     Date: attToday_(),
     Action: action,
@@ -42,8 +53,12 @@ function ctAudit_(user, action, details) {
     Actor: who,
     Username: who,
     Performed_By: who,
+    Target_Type: targetType || targetTypeFromAction,
+    Target_ID: targetId || targetIdFromDetails,
+    Old_Value: oldValue || '',
+    New_Value: newValue || '',
     Details: details,
-    Reason: details
+    Reason: reason || details
   };
   ctWrite_(sh, headers, record);
 }
@@ -87,7 +102,7 @@ function adminSaveCalendarDay(token, date, type, description) {
     const row = sheet.getLastRow() + 1;
     ctWrite_(sheet, headers, record);
     try {
-      ctAudit_(user, 'CALENDAR_CREATED', d + ' ' + t + ' ' + desc);
+      ctAudit_(user, 'CALENDAR_CREATED', d + ' ' + t + ' ' + desc, 'CALENDAR', d, '', t + ' ' + desc, 'Calendar entry created');
     } catch (e) {
       sheet.deleteRow(row);
       appBumpCacheVersion_('CAL');
@@ -113,7 +128,7 @@ function adminDeleteCalendarDay(token, date) {
       if (attDate_(rows[i][idx]) === d) found.push(i + 1);
     }
     if (found.length !== 1) throw new Error('Expected exactly one entry for this date.');
-    ctAudit_(user, 'CALENDAR_DELETED', d);
+    ctAudit_(user, 'CALENDAR_DELETED', d, 'CALENDAR', d, 'Configured', 'Deleted', 'Calendar entry deleted');
     sheet.deleteRow(found[0]);
     appBumpCacheVersion_('CAL');
     return { success: true };
@@ -144,7 +159,7 @@ function adminSaveAcademicTerm(token, year, term, start, end) {
     const row = sheet.getLastRow() + 1;
     ctWrite_(sheet, headers, { Academic_Year: y, Term: name, Start_Date: a, End_Date: b });
     try {
-      ctAudit_(user, 'TERM_CREATED', y + ' ' + name + ' ' + a + ' to ' + b);
+      ctAudit_(user, 'TERM_CREATED', y + ' ' + name + ' ' + a + ' to ' + b, 'ACADEMIC_TERM', y + ' ' + name, '', a + ' to ' + b, 'Academic term created');
     } catch (e) {
       sheet.deleteRow(row);
       appBumpCacheVersion_('TERM');

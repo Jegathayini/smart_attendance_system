@@ -563,8 +563,9 @@
   <!-- LOGIN SCREEN -->
   <section id="loginScreen" class="center">
     <main class="card">
-      <h1>Smart School Attendance</h1>
-      <p class="subtitle">WELCOME — Sign in to continue</p>
+      <img id="loginSchoolLogo" class="hidden" alt="School logo" style="width:64px;height:64px;object-fit:contain;margin-bottom:10px">
+      <h1 id="loginSchoolName">Smart School Attendance</h1>
+      <p id="loginSchoolSubtitle" class="subtitle">WELCOME — Sign in to continue</p>
       <form id="loginForm">
         <label for="username">Username</label>
         <input id="username" type="text" autocomplete="username" required>
@@ -573,6 +574,43 @@
         <button id="loginButton" class="full" type="submit">Sign In</button>
       </form>
       <p id="loginMessage" class="message auth-message" role="alert"></p>
+    </main>
+  </section>
+
+  <!-- FIRST-TIME SCHOOL AND ADMINISTRATOR SETUP -->
+  <section id="setupScreen" class="center hidden">
+    <main class="card" style="max-width:540px">
+      <p class="subtitle" style="margin:0 0 6px;color:var(--primary);font-weight:700">FIRST-TIME SCHOOL SETUP</p>
+      <h1 style="font-size:22px">Initialize Your School</h1>
+      <p class="subtitle">Configure the school profile and create its first administrator. This setup becomes unavailable after a valid administrator account is created.</p>
+      <form id="firstAdminForm">
+        <label for="setupSchoolName">School name</label>
+        <input id="setupSchoolName" type="text" minlength="2" maxlength="120" autocomplete="organization" required placeholder="Enter the official school name">
+        <label for="setupAcademicYear">Academic year</label>
+        <input id="setupAcademicYear" type="number" min="2020" max="2100" required>
+        <label for="setupSchoolLogo">School logo (optional)</label>
+        <input id="setupSchoolLogo" type="file" accept="image/png,image/jpeg" style="padding:8px">
+        <div id="setupLogoPreviewBox" class="hidden" style="display:flex;align-items:center;gap:12px;margin-top:10px;padding:10px;border:1px solid var(--border);border-radius:10px">
+          <img id="setupLogoPreview" alt="School logo preview" style="width:58px;height:58px;object-fit:contain;border-radius:8px">
+          <div style="min-width:0;flex:1"><strong style="font-size:13px">Logo selected</strong><p id="setupLogoInfo" class="subtitle" style="margin:2px 0 0"></p></div>
+          <button type="button" id="clearSetupLogo" class="secondary btn-sm">Remove</button>
+        </div>
+        <p class="subtitle" style="margin:6px 0 0">The logo is resized and compressed before being stored.</p>
+
+        <h3 style="margin-top:20px">Administrator account</h3>
+        <label for="setupAdminName">Administrator full name</label>
+        <input id="setupAdminName" type="text" minlength="2" maxlength="100" autocomplete="name" required>
+        <label for="setupAdminUsername">Username</label>
+        <input id="setupAdminUsername" type="text" minlength="4" maxlength="32" pattern="[a-zA-Z][a-zA-Z0-9._-]{3,31}" autocomplete="username" required placeholder="schooladmin">
+        <label for="setupAdminEmail">Email (optional)</label>
+        <input id="setupAdminEmail" type="email" maxlength="254" autocomplete="email">
+        <label for="setupAdminPassword">Password (14–256 characters)</label>
+        <input id="setupAdminPassword" type="password" minlength="14" maxlength="256" autocomplete="new-password" required>
+        <label for="setupAdminConfirm">Confirm password</label>
+        <input id="setupAdminConfirm" type="password" minlength="14" maxlength="256" autocomplete="new-password" required>
+        <button id="createFirstAdminButton" class="full" type="submit">Complete Setup &amp; Create Administrator</button>
+      </form>
+      <p id="firstAdminMessage" class="message" role="alert" aria-live="polite"></p>
     </main>
   </section>
 
@@ -608,8 +646,10 @@
   <section id="dashboardScreen" class="dashboard hidden">
     <header class="header">
       <div>
-        <h1>Smart School Attendance</h1>
+        <img id="dashboardSchoolLogo" class="hidden" alt="School logo" style="width:48px;height:48px;object-fit:contain;float:left;margin:0 12px 8px 0">
+        <h1 id="dashboardSchoolName">Smart School Attendance</h1>
         <p id="welcomeText" class="subtitle"></p>
+        <p id="dashboardSchoolYear" class="subtitle" style="margin:2px 0 0"></p>
         <div class="header-meta">
           <span id="schoolDayPill" class="school-day-pill">Checking school calendar…</span>
         </div>
@@ -1154,6 +1194,10 @@
 
     let sessionToken = null;
     let currentUserRole = '';
+    let schoolSettings = { schoolName: 'Smart School Attendance', academicYear: colomboYear(), logoDataUrl: '', hasLogo: false };
+    let setupLogoDataUrl = '';
+    let schoolYearApplied = false;
+    const SESSION_STORAGE_KEY = 'smart_attendance_session_v1';
     let classesByGradeMap = {};
     let submittedTodaySet = new Set();
     let currentStudents = [];
@@ -1278,8 +1322,98 @@
     }
 
     function showScreen(screenId) {
-      ['loginScreen', 'preparingScreen', 'changeScreen', 'dashboardScreen'].forEach(id => $(id).classList.add('hidden'));
+      ['loginScreen', 'setupScreen', 'preparingScreen', 'changeScreen', 'dashboardScreen'].forEach(id => $(id).classList.add('hidden'));
       $(screenId).classList.remove('hidden');
+    }
+
+    function applySchoolSettings(settings) {
+      if (!settings || typeof settings !== 'object') return;
+      const name = String(settings.schoolName || '').trim() || 'Smart School Attendance';
+      const year = Number(settings.academicYear);
+      schoolSettings = {
+        schoolName: name,
+        academicYear: Number.isInteger(year) && year >= 2020 && year <= 2100 ? year : colomboYear(),
+        logoDataUrl: String(settings.logoDataUrl || ''),
+        hasLogo: Boolean(settings.logoDataUrl)
+      };
+      document.title = name;
+      $('loginSchoolName').textContent = name;
+      $('loginSchoolSubtitle').textContent = 'Academic Year ' + schoolSettings.academicYear + ' · Sign in to continue';
+      $('dashboardSchoolName').textContent = name;
+      $('dashboardSchoolYear').textContent = 'Academic Year ' + schoolSettings.academicYear;
+      if (!schoolYearApplied && $('analysisYear')) {
+        const yearValue = String(schoolSettings.academicYear);
+        let yearOption = Array.from($('analysisYear').options).find(option => option.value === yearValue);
+        if (!yearOption) {
+          yearOption = new Option(yearValue, yearValue);
+          $('analysisYear').add(yearOption);
+        }
+        $('analysisYear').value = yearValue;
+        schoolYearApplied = true;
+      }
+      ['loginSchoolLogo', 'dashboardSchoolLogo'].forEach(id => {
+        const logo = $(id);
+        if (schoolSettings.logoDataUrl) {
+          logo.src = schoolSettings.logoDataUrl;
+          logo.classList.remove('hidden');
+        } else {
+          logo.removeAttribute('src');
+          logo.classList.add('hidden');
+        }
+      });
+    }
+
+    function readSavedSessionToken() {
+      try {
+        const saved = JSON.parse(sessionStorage.getItem(SESSION_STORAGE_KEY) || 'null');
+        return saved && typeof saved.token === 'string' ? saved.token : '';
+      } catch (e) {
+        sessionStorage.removeItem(SESSION_STORAGE_KEY);
+        return '';
+      }
+    }
+
+    function saveSessionToken(token) {
+      try { sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({ token, savedAt: Date.now() })); } catch (e) {}
+    }
+
+    function initializeAuthGate() {
+      const savedToken = readSavedSessionToken();
+      showScreen('preparingScreen');
+      google.script.run
+        .withSuccessHandler(status => {
+          if (status && status.schoolSettings) applySchoolSettings(status.schoolSettings);
+          if (status && status.needsAdminSetup) {
+            try { sessionStorage.removeItem(SESSION_STORAGE_KEY); } catch (e) {}
+            showScreen('setupScreen');
+            return;
+          }
+          if (!savedToken) {
+            showScreen('loginScreen');
+            return;
+          }
+          google.script.run
+            .withSuccessHandler(user => {
+              if (!user || !user.username) {
+                clearSession();
+                showScreen('loginScreen');
+                return;
+              }
+              sessionToken = savedToken;
+              if (user.mustChangePassword) showScreen('changeScreen');
+              else openDashboard();
+            })
+            .withFailureHandler(() => {
+              clearSession();
+              showScreen('loginScreen');
+            })
+            .authSession(savedToken);
+        })
+        .withFailureHandler(error => {
+          showScreen('loginScreen');
+          showMessage('loginMessage', error && error.message ? error.message : 'Unable to check school setup.');
+        })
+        .authGetFirstRunStatus();
     }
 
     function showMessage(id, text, success = false) {
@@ -1298,6 +1432,7 @@
     function clearSession() {
       sessionToken = null;
       currentUserRole = '';
+      try { sessionStorage.removeItem(SESSION_STORAGE_KEY); } catch (e) {}
       classesByGradeMap = {};
       submittedTodaySet.clear();
       currentStudents = [];
@@ -1333,6 +1468,7 @@
           setBusy('loginButton', false, 'Sign In', 'Signing in...');
           if (!result || !result.success) { showMessage('loginMessage', 'Login failed.'); return; }
           sessionToken = result.token;
+          saveSessionToken(result.token);
           $('password').value = '';
           if (result.mustChangePassword) showScreen('changeScreen');
           else { showScreen('preparingScreen'); openDashboard(); }
@@ -1342,6 +1478,108 @@
           showMessage('loginMessage', error.message || 'Unable to sign in.');
         })
         .authLogin(username, password);
+    });
+
+    function compressSetupLogo(file) {
+      return new Promise((resolve, reject) => {
+        if (!file) return resolve('');
+        if (!/^image\/(png|jpeg)$/.test(file.type)) return reject(new Error('Choose a PNG or JPEG image.'));
+        if (file.size > 8 * 1024 * 1024) return reject(new Error('Choose an image smaller than 8 MB.'));
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('Unable to read the selected image.'));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error('Unable to decode the selected image.'));
+          img.onload = () => {
+            const maxSide = 420;
+            const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(img.width * scale));
+            canvas.height = Math.max(1, Math.round(img.height * scale));
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return reject(new Error('Image compression is unavailable in this browser.'));
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            let quality = 0.82;
+            let data = canvas.toDataURL('image/jpeg', quality);
+            while (data.length > 30000 && quality > 0.35) {
+              quality -= 0.08;
+              data = canvas.toDataURL('image/jpeg', quality);
+            }
+            if (data.length > 32000) return reject(new Error('Logo is too large after compression. Choose a simpler image.'));
+            resolve(data);
+          };
+          img.src = String(reader.result || '');
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    $('setupSchoolLogo').addEventListener('change', async event => {
+      const file = event.target.files && event.target.files[0];
+      $('firstAdminMessage').textContent = '';
+      if (!file) { setupLogoDataUrl = ''; $('setupLogoPreviewBox').classList.add('hidden'); return; }
+      try {
+        setupLogoDataUrl = await compressSetupLogo(file);
+        $('setupLogoPreview').src = setupLogoDataUrl;
+        $('setupLogoInfo').textContent = file.name + ' · ' + Math.round(setupLogoDataUrl.length / 1024) + ' KB compressed';
+        $('setupLogoPreviewBox').classList.remove('hidden');
+      } catch (error) {
+        setupLogoDataUrl = '';
+        event.target.value = '';
+        $('setupLogoPreviewBox').classList.add('hidden');
+        showMessage('firstAdminMessage', error.message || 'Unable to process logo.');
+      }
+    });
+
+    $('clearSetupLogo').addEventListener('click', () => {
+      setupLogoDataUrl = '';
+      $('setupSchoolLogo').value = '';
+      $('setupLogoPreview').removeAttribute('src');
+      $('setupLogoPreviewBox').classList.add('hidden');
+    });
+
+    $('firstAdminForm').addEventListener('submit', event => {
+      event.preventDefault();
+      const schoolName = $('setupSchoolName').value.trim();
+      const academicYear = Number($('setupAcademicYear').value);
+      const password = $('setupAdminPassword').value;
+      const confirm = $('setupAdminConfirm').value;
+      const username = $('setupAdminUsername').value.trim().toLowerCase();
+      $('firstAdminMessage').textContent = '';
+      if (schoolName.length < 2 || schoolName.length > 120) return showMessage('firstAdminMessage', 'School name must be 2–120 characters.');
+      if (!Number.isInteger(academicYear) || academicYear < 2020 || academicYear > 2100) return showMessage('firstAdminMessage', 'Enter an academic year between 2020 and 2100.');
+      if (!/^[a-z][a-z0-9._-]{3,31}$/.test(username)) return showMessage('firstAdminMessage', 'Username must be 4–32 characters and start with a letter.');
+      if (password.length < 14 || password.length > 256) return showMessage('firstAdminMessage', 'Password must contain 14–256 characters.');
+      if (password !== confirm) return showMessage('firstAdminMessage', 'Passwords do not match.');
+
+      setBusy('createFirstAdminButton', true, 'Complete Setup & Create Administrator', 'Creating school administrator…');
+      google.script.run
+        .withSuccessHandler(result => {
+          setBusy('createFirstAdminButton', false, 'Complete Setup & Create Administrator', 'Creating school administrator…');
+          if (!result || !result.success) { showMessage('firstAdminMessage', 'Unable to complete setup.'); return; }
+          if (result.schoolSettings) applySchoolSettings(result.schoolSettings);
+          $('firstAdminForm').reset();
+          setupLogoDataUrl = '';
+          $('setupLogoPreviewBox').classList.add('hidden');
+          $('username').value = result.username || username;
+          showScreen('loginScreen');
+          showMessage('loginMessage', 'School setup completed. Sign in using your new administrator credentials.', true);
+        })
+        .withFailureHandler(error => {
+          setBusy('createFirstAdminButton', false, 'Complete Setup & Create Administrator', 'Creating school administrator…');
+          showMessage('firstAdminMessage', error && error.message ? error.message : 'Administrator setup failed.');
+        })
+        .authCreateFirstAdmin(
+          $('setupAdminName').value,
+          username,
+          password,
+          $('setupAdminEmail').value,
+          schoolName,
+          academicYear,
+          setupLogoDataUrl
+        );
     });
 
     $('changeForm').addEventListener('submit', event => {
@@ -1403,6 +1641,7 @@
           if (boot.mustChangePassword) { showScreen('changeScreen'); return; }
 
           const user = boot.user;
+          if (boot.schoolSettings) applySchoolSettings(boot.schoolSettings);
           currentUserRole = user.role;
           const isAdmin = user.role === 'ADMIN';
           $('welcomeText').textContent = 'Welcome, ' + user.name + ' (' + user.role + ')';
@@ -3070,11 +3309,13 @@
     let preferredTheme = 'light';
     try { preferredTheme = localStorage.getItem('attendance-theme') === 'dark' ? 'dark' : 'light'; } catch (e) {}
     applyTheme(preferredTheme);
+    $('setupAcademicYear').value = String(colomboYear());
     $('themeToggle').addEventListener('click', () => {
       const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
       applyTheme(next);
       try { localStorage.setItem('attendance-theme', next); } catch (e) {}
     });
+    initializeAuthGate();
   </script>
 </body>
 </html>

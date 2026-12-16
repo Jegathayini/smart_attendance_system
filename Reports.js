@@ -195,7 +195,7 @@ function rptSectionHtml_(title, scope, columns, rows, info, notes) {
 
   return '<article class="rpt-sheet">' +
     '<header class="rpt-head">' +
-      '<div><div class="rpt-school">Fictional School</div><div class="rpt-sub">SMART SCHOOL ATTENDANCE SYSTEM — OFFICIAL REPORT</div></div>' +
+      '<div><div class="rpt-school">' + rptEscapeHtml_(getSchoolSettingsInternal_().schoolName) + '</div><div class="rpt-sub">SMART SCHOOL ATTENDANCE SYSTEM — OFFICIAL REPORT</div></div>' +
       '<div class="rpt-meta"><div>YEAR: ' + rptEscapeHtml_(scope.year) + '</div><div>PERIOD: ' + rptEscapeHtml_(scope.periodLabel) + '</div></div>' +
     '</header>' +
     '<h2 class="rpt-title">' + rptEscapeHtml_(title) + '</h2>' +

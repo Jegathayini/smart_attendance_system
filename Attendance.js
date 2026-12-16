@@ -1,3 +1,4 @@
+
 /** Smart School Attendance — daily submission (Asia/Colombo, cached & column-indexed). */
 const ATT_TZ_ = 'Asia/Colombo';
 const ATT_ALLOWED_ = ['PRESENT', 'ABSENT', 'LATE'];
@@ -307,8 +308,10 @@ function submitDailyAttendance(token, grade, section, entries, confirmed) {
       return headers.map(h => Object.prototype.hasOwnProperty.call(values, h) ? values[h] : '');
     });
 
+    const auditId = Utilities.getUuid();
     const auditData = {
-      Audit_ID: Utilities.getUuid(),
+      Log_ID: auditId,
+      Audit_ID: auditId,
       Timestamp: now,
       Date: date,
       Action: 'ATTENDANCE_SUBMITTED',
@@ -316,8 +319,11 @@ function submitDailyAttendance(token, grade, section, entries, confirmed) {
       Actor: submitter,
       Username: submitter,
       Performed_By: submitter,
+      Target_Type: 'CLASS',
+      Target_ID: cls.name,
       Class_ID: cls.name,
       Details: 'Submitted ' + rows.length + ' students for ' + date,
+      New_Value: 'Submitted ' + rows.length + ' records',
       Reason: 'Daily attendance submission'
     };
     const auditRow = auditHeaders.map(h => Object.prototype.hasOwnProperty.call(auditData, h) ? auditData[h] : '');

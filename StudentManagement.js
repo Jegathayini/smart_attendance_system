@@ -82,7 +82,7 @@ function smAddClass(token, grade, section) {
     const row = sheet.getLastRow() + 1;
     smWrite_(sheet, headers, data, row);
     try {
-      ctAudit_(user, 'CLASS_CREATED', c.name);
+      ctAudit_(user, 'CLASS_CREATED', c.name, 'CLASS', c.name, '', 'Created', 'Class section created');
     } catch (e) {
       sheet.deleteRow(row);
       appBumpCacheVersion_('CLS');
@@ -134,7 +134,7 @@ function smAddStudent(token, student) {
     const row = sheet.getLastRow() + 1;
     smWrite_(sheet, headers, data, row);
     try {
-      ctAudit_(user, 'STUDENT_CREATED', id + ' ' + c.name);
+      ctAudit_(user, 'STUDENT_CREATED', id + ' ' + c.name, 'STUDENT', id, '', c.name, 'Student record created');
     } catch (e) {
       sheet.deleteRow(row);
       appBumpCacheVersion_('STU');
@@ -178,7 +178,7 @@ function smMarkStudentLeft(token, id, departureDate, reason) {
     const updated = { ...record, Active: false, Leaving_Date: date };
     smWrite_(sheet, headers, updated, row);
     try {
-      ctAudit_(user, 'STUDENT_MARKED_LEFT', studentId + ' Leaving date: ' + date + ' Reason: ' + why);
+      ctAudit_(user, 'STUDENT_MARKED_LEFT', studentId + ' Leaving date: ' + date + ' Reason: ' + why, 'STUDENT', studentId, 'ACTIVE', 'LEFT on ' + date, why);
     } catch (e) {
       sheet.getRange(row, 1, 1, headers.length).setValues([before]);
       throw e;
@@ -248,7 +248,9 @@ function smEditStudent(token, studentId, changes, reason) {
         before: { name: r.Name || r.Student_Name, gender: r.Gender, roll: r.Roll_No },
         after: { name, gender, roll },
         reason: why
-      }));
+      }), 'STUDENT', id,
+      JSON.stringify({ name: r.Name || r.Student_Name, gender: r.Gender, roll: r.Roll_No }),
+      JSON.stringify({ name, gender, roll }), why);
     } catch (e) {
       sheet.getRange(i + 1, 1, 1, headers.length).setValues([before]);
       throw e;
@@ -328,7 +330,7 @@ function smTransferStudent(token, studentId, grade, section, effectiveDate, reas
     const updated = { ...r, Grade: c.grade, Section: c.section, Class_ID: c.name };
     smWrite_(sheet, headers, updated, i + 1);
     try {
-      ctAudit_(user, 'STUDENT_TRANSFERRED', id + ' ' + r.Grade + r.Section + ' to ' + c.name + ' ' + date + ' Reason: ' + why);
+      ctAudit_(user, 'STUDENT_TRANSFERRED', id + ' ' + r.Grade + r.Section + ' to ' + c.name + ' ' + date + ' Reason: ' + why, 'STUDENT', id, String(r.Grade) + String(r.Section), c.name, why);
     } catch (e) {
       sheet.getRange(i + 1, 1, 1, headers.length).setValues([before]);
       throw e;

@@ -1,3 +1,4 @@
+
 /**
  * SMART SCHOOL ATTENDANCE MANAGEMENT SYSTEM
  * Fictional School
@@ -341,10 +342,140 @@ function runDatabaseTests_(token) {
   return { success: true };
 }
 
+const SCHOOL_NAME_PROP_ = 'ATT_SCHOOL_NAME';
+const SCHOOL_YEAR_PROP_ = 'ATT_SCHOOL_ACADEMIC_YEAR';
+const SCHOOL_LOGO_COUNT_PROP_ = 'ATT_SCHOOL_LOGO_CHUNKS';
+const SCHOOL_LOGO_PREFIX_ = 'ATT_SCHOOL_LOGO_CHUNK_';
+const SCHOOL_LOGO_CHUNK_SIZE_ = 8000;
+const SCHOOL_LOGO_MAX_CHARS_ = 32000;
+const SCHOOL_LOGO_MAX_CHUNKS_ = 4;
+
+function validateAttendanceSchoolName_(value) {
+  const name = String(value == null ? '' : value).trim();
+  if (name.length < 2 || name.length > 120 || /^[=+\-@]/.test(name) || /[\x00-\x1f\x7f]/.test(name)) {
+    throw new Error('School name must be 2–120 valid characters.');
+  }
+  return name;
+}
+
+function validateAttendanceSchoolYear_(value) {
+  const year = Number(value);
+  if (!Number.isInteger(year) || year < 2020 || year > 2100) {
+    throw new Error('Academic year must be between 2020 and 2100.');
+  }
+  return year;
+}
+
+function validateAttendanceLogo_(value) {
+  if (value == null || value === '') return '';
+  if (typeof value !== 'string') throw new Error('Invalid school logo.');
+  const match = value.trim().match(/^data:image\/(jpeg|jpg|png);base64,([A-Za-z0-9+/=]+)$/i);
+  if (!match) throw new Error('School logo must be a PNG or JPEG image.');
+  const mime = match[1].toLowerCase() === 'jpg' ? 'jpeg' : match[1].toLowerCase();
+  const normalized = 'data:image/' + mime + ';base64,' + match[2];
+  if (normalized.length > SCHOOL_LOGO_MAX_CHARS_) throw new Error('Compressed school logo must be 32 KB or smaller.');
+  return normalized;
+}
+
+function getSchoolSettingsInternal_() {
+  const props = PropertiesService.getScriptProperties().getProperties();
+  const rawName = String(props[SCHOOL_NAME_PROP_] || '').trim();
+  const rawYear = Number(props[SCHOOL_YEAR_PROP_]);
+  const year = Number.isInteger(rawYear) && rawYear >= 2020 && rawYear <= 2100
+    ? rawYear : Number(Utilities.formatDate(new Date(), 'Asia/Colombo', 'yyyy'));
+  const count = Math.max(0, Math.min(SCHOOL_LOGO_MAX_CHUNKS_, Number(props[SCHOOL_LOGO_COUNT_PROP_] || 0) || 0));
+  let logoDataUrl = '';
+  if (count) {
+    let combined = '';
+    let valid = true;
+    for (let i = 0; i < count; i++) {
+      const part = props[SCHOOL_LOGO_PREFIX_ + i];
+      if (typeof part !== 'string' || !part) { valid = false; break; }
+      combined += part;
+    }
+    if (valid && /^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/=]+$/i.test(combined)) logoDataUrl = combined;
+  }
+  return {
+    schoolName: rawName || 'Smart School Attendance',
+    academicYear: year,
+    logoDataUrl,
+    hasLogo: Boolean(logoDataUrl),
+    isConfigured: Boolean(rawName)
+  };
+}
+
+function saveSchoolSettingsInternal_(schoolName, academicYear, logoDataUrl) {
+  const name = validateAttendanceSchoolName_(schoolName);
+  const year = validateAttendanceSchoolYear_(academicYear);
+  const logo = validateAttendanceLogo_(logoDataUrl);
+  const props = PropertiesService.getScriptProperties();
+  const oldCount = Math.max(0, Math.min(SCHOOL_LOGO_MAX_CHUNKS_ + 4, Number(props.getProperty(SCHOOL_LOGO_COUNT_PROP_) || 0) || 0));
+  const chunks = [];
+  for (let i = 0; i < logo.length; i += SCHOOL_LOGO_CHUNK_SIZE_) chunks.push(logo.slice(i, i + SCHOOL_LOGO_CHUNK_SIZE_));
+  if (chunks.length > SCHOOL_LOGO_MAX_CHUNKS_) throw new Error('School logo exceeds the storage limit.');
+
+  const values = {};
+  values[SCHOOL_NAME_PROP_] = name;
+  values[SCHOOL_YEAR_PROP_] = String(year);
+  values[SCHOOL_LOGO_COUNT_PROP_] = String(chunks.length);
+  chunks.forEach((part, i) => values[SCHOOL_LOGO_PREFIX_ + i] = part);
+  props.setProperties(values, false);
+  for (let i = chunks.length; i < oldCount; i++) props.deleteProperty(SCHOOL_LOGO_PREFIX_ + i);
+
+  // Keep the existing key/value Settings worksheet in sync without changing its schema.
+  const db = getDatabase();
+  let sheet = db.getSheetByName('Settings');
+  if (!sheet) sheet = db.insertSheet('Settings');
+  if (sheet.getLastRow() === 0) sheet.getRange(1, 1, 1, 2).setValues([['Setting_Key', 'Setting_Value']]);
+  const rows = sheet.getDataRange().getValues();
+  const header = rows[0].map(v => String(v).trim());
+  const keyCol = header.indexOf('Setting_Key');
+  const valueCol = header.indexOf('Setting_Value');
+  if (keyCol < 0 || valueCol < 0) throw new Error('Settings sheet must contain Setting_Key and Setting_Value columns.');
+  const updates = { School_Name: name, Academic_Year: String(year) };
+  Object.keys(updates).forEach(key => {
+    let rowNumber = -1;
+    for (let i = 1; i < rows.length; i++) if (String(rows[i][keyCol] || '').trim() === key) { rowNumber = i + 1; break; }
+    if (rowNumber < 0) rowNumber = sheet.getLastRow() + 1;
+    sheet.getRange(rowNumber, keyCol + 1).setValue(key);
+    sheet.getRange(rowNumber, valueCol + 1).setValue(updates[key]);
+  });
+  return getSchoolSettingsInternal_();
+}
+
+function getSchoolSettings(token) {
+  authRequire_(token, 'SESSION');
+  return getSchoolSettingsInternal_();
+}
+
+function updateSchoolSettings(token, settings) {
+  const user = authRequire_(token, 'ADMIN');
+  if (!settings || typeof settings !== 'object') throw new Error('School settings are required.');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const previous = getSchoolSettingsInternal_();
+    const updated = saveSchoolSettingsInternal_(settings.schoolName, settings.academicYear, settings.logoDataUrl);
+    const audit = getDatabase().getSheetByName('Audit_Log');
+    if (audit) {
+      try {
+        authAudit_(user.username, 'SCHOOL_SETTINGS_UPDATED', 'School profile updated.', user.username);
+      } catch (auditError) {
+        saveSchoolSettingsInternal_(previous.schoolName, previous.academicYear, previous.logoDataUrl);
+        throw auditError;
+      }
+    }
+    return updated;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function doGet() {
+  const settings = getSchoolSettingsInternal_();
   return HtmlService
     .createHtmlOutputFromFile('Index')
-    .setTitle('Smart School Attendance System')
+    .setTitle(settings.schoolName || 'Smart School Attendance System')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 
@@ -388,6 +519,7 @@ function getAppBootstrap(token, year) {
 
   return {
     user,
+    schoolSettings: getSchoolSettingsInternal_(),
     mustChangePassword: false,
     today,
     schoolDayInfo,

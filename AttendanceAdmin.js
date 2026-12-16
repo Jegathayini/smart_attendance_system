@@ -1,3 +1,4 @@
+
 /** Admin review, verification and corrections (column-indexed + cache invalidation). */
 const ATT_REVIEW_HEADERS_ = ['Date', 'Class_ID', 'Verified_By', 'Verified_At', 'Revision'];
 
@@ -102,8 +103,10 @@ function attReviewInfo_(date, cls) {
 function attReviewAudit_(action, actor, date, cls, details, reason, studentId, oldStatus, newStatus) {
   const audit = getRequiredSheet('Audit_Log');
   const headers = attHeaders_(audit, []);
+  const auditId = Utilities.getUuid();
   const data = {
-    Audit_ID: Utilities.getUuid(),
+    Log_ID: auditId,
+    Audit_ID: auditId,
     Timestamp: new Date(),
     Date: date,
     Action: action,
@@ -111,12 +114,16 @@ function attReviewAudit_(action, actor, date, cls, details, reason, studentId, o
     Actor: actor,
     Username: actor,
     Performed_By: actor,
+    Target_Type: studentId ? 'STUDENT' : 'CLASS',
+    Target_ID: studentId || cls.name,
     Class_ID: cls.name,
     Student_ID: studentId || '',
     Old_Status: oldStatus || '',
     New_Status: newStatus || '',
+    Old_Value: oldStatus || '',
+    New_Value: newStatus || (action === 'ATTENDANCE_VERIFIED' ? 'Verified' : ''),
     Details: details,
-    Reason: reason || ''
+    Reason: reason || details || ''
   };
   audit.getRange(audit.getLastRow() + 1, 1, 1, headers.length).setValues([
     headers.map(h => Object.prototype.hasOwnProperty.call(data, h) ? data[h] : '')
